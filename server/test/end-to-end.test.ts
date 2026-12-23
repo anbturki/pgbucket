@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { SignJWT } from "jose";
-import { createStorageClient, type StorageClient } from "pgbucket-client";
+import { createStorageClient, type StorageClient } from "pgbucket";
 import { createDatabasePool } from "../src/adapters/postgres-database-pool";
 import { migrate } from "../src/adapters/postgres-migrations";
 import { createPostgresStorageTables } from "../src/adapters/postgres-storage-tables";

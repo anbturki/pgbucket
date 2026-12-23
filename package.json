@@ -12,7 +12,6 @@
     "client",
     "server"
   ],
-  "version": "0.1.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

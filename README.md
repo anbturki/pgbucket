@@ -78,10 +78,10 @@ docker compose down -v
 
 ## Client
 
-The client is in [`client/`](client), and is not on npm yet. It has no dependencies.
+Install the client with `npm install pgbucket@next`. It has no dependencies.
 
 ```ts
-import { createStorageClient } from "pgbucket-client";
+import { createStorageClient } from "pgbucket";
 
 const storage = createStorageClient({
   url: "https://files.example.com",
@@ -116,6 +116,7 @@ A new bucket has no rules, so only a secret key reaches it. A rule comes from a 
 
 ## Running it
 
+- The server is the image `ghcr.io/anbturki/pgbucket:next`, for amd64 and arm64.
 - Every setting is in [docs/configuration.md](docs/configuration.md). The full HTTP reference is served as OpenAPI at `/storage/v1/openapi.json`.
 - Put a reverse proxy in front for TLS and rate limits, and let it pass request bodies up to your largest file.
 - Use a database of its own. Migrations run at start, and the server creates the roles `anon` and `authenticated` if the cluster has none.

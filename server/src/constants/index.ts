@@ -1,4 +1,4 @@
-export * from "pgbucket-client/protocol";
+export * from "pgbucket/protocol";
 export * from "./adapter-health";
 export * from "./api-keys";
 export * from "./byte-store";

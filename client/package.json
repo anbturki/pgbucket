@@ -1,10 +1,9 @@
 {
-  "name": "pgbucket-client",
+  "name": "pgbucket",
   "type": "module",
-  "private": true,
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "license": "Apache-2.0",
-  "description": "TypeScript client for the storage server",
+  "description": "TypeScript client for pgbucket, a file storage server for Postgres and any S3-compatible bucket",
   "exports": {
     ".": "./src/index.ts",
     "./protocol": "./src/protocol/index.ts"
@@ -17,5 +16,15 @@
   "homepage": "https://github.com/anbturki/pgbucket#readme",
   "bugs": {
     "url": "https://github.com/anbturki/pgbucket/issues"
+  },
+  "devDependencies": {
+    "tsdown": "0.23.10"
+  },
+  "scripts": {
+    "release:build": "tsdown && bun scripts/stage-release.ts",
+    "version:bump": "npm version --no-git-tag-version --no-workspaces-update --preid alpha"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

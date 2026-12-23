@@ -2,7 +2,6 @@
   "name": "pgbucket-server",
   "type": "module",
   "private": true,
-  "version": "0.1.0",
   "license": "Apache-2.0",
   "scripts": {
     "start": "bun src/main.ts"
@@ -20,7 +19,7 @@
     "jose": "6.2.12",
     "mime": "4.1.2",
     "pg": "8.23.1",
-    "pgbucket-client": "workspace:*",
+    "pgbucket": "workspace:*",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },

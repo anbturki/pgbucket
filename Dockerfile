@@ -1,13 +1,12 @@
-FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61 AS base
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61 AS deps
 WORKDIR /app
-
-FROM base AS deps
 COPY package.json bun.lock ./
 COPY client/package.json client/
 COPY server/package.json server/
 RUN bun install --frozen-lockfile --production
 
-FROM base
+FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
+WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=deps /app ./
 COPY LICENSE NOTICE ./
