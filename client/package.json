@@ -1,0 +1,21 @@
+{
+  "name": "pgbucket-client",
+  "type": "module",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "TypeScript client for the storage server",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol/index.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anbturki/pgbucket.git",
+    "directory": "client"
+  },
+  "homepage": "https://github.com/anbturki/pgbucket#readme",
+  "bugs": {
+    "url": "https://github.com/anbturki/pgbucket/issues"
+  }
+}

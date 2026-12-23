@@ -1,0 +1,85 @@
+# The quickstart: the server, its Postgres and a local S3-compatible bucket.
+# Run `sh scripts/setup.sh` once first; it writes the .env read here.
+name: pgbucket
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+    environment:
+      POSTGRES_USER: storage
+      POSTGRES_DB: storage
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run sh scripts/setup.sh first}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the image's first start answers on its socket before the database is ready to use.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "storage"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # versitygw 1.12.0, Apache-2.0: an S3 server that keeps its files in a volume.
+  s3:
+    image: ghcr.io/versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["sh", "-c"]
+    command:
+      - mkdir -p /data/files && exec versitygw --port :7070 --quiet posix /data
+    environment:
+      ROOT_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?run sh scripts/setup.sh first}
+      ROOT_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?run sh scripts/setup.sh first}
+    ports:
+      - "127.0.0.1:${S3_PORT:-3953}:7070"
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      # An unsigned HEAD is refused (403) where the bucket exists, and not found (404) where it does not.
+      test:
+        - CMD-SHELL
+        - "wget --spider -S -T 2 http://127.0.0.1:7070/files 2>&1 | grep -q 'HTTP/1.1 403'"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  server:
+    image: pgbucket:local
+    build: .
+    environment:
+      STORAGE_PUBLIC_URL: http://127.0.0.1:${STORAGE_PORT:-3951}
+      STORAGE_DATABASE_URL: postgres://storage:${POSTGRES_PASSWORD}@postgres:5432/storage
+      STORAGE_SECRET_KEYS: server=${SECRET_KEY:?run sh scripts/setup.sh first}
+      STORAGE_PUBLISHABLE_KEYS: app=${PUBLISHABLE_KEY:?run sh scripts/setup.sh first}
+      STORAGE_JWT_SECRET: ${JWT_SECRET:?run sh scripts/setup.sh first}
+      STORAGE_S3_BUCKET: files
+      STORAGE_S3_REGION: us-east-1
+      STORAGE_S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      STORAGE_S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      STORAGE_S3_ENDPOINT: http://s3:7070
+      # Clients send large files straight to the bucket, so they need an address they can reach.
+      STORAGE_S3_PUBLIC_ENDPOINT: http://127.0.0.1:${S3_PORT:-3953}
+      STORAGE_S3_FORCE_PATH_STYLE: "true"
+      STORAGE_PLAINTEXT_HOSTS: postgres,s3
+    ports:
+      - "127.0.0.1:${STORAGE_PORT:-3951}:3951"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - "const answer = await fetch('http://127.0.0.1:3951/readyz'); process.exit(answer.ok ? 0 : 1)"
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  postgres-data:
+  s3-data:

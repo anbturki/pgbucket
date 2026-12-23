@@ -1,0 +1,82 @@
+pgbucket
+
+Parts of this project are a derivative work of supabase/storage
+(https://github.com/supabase/storage), commit
+be3cecb4f4ef844be55183bd59f04986f14f4b54, licensed under the Apache License,
+Version 2.0. A copy of that licence is in licenses/supabase-storage.LICENSE.
+supabase/storage ships no NOTICE file of its own.
+
+Ported and changed, in the server (paths under server/src unless said):
+
+- application/request-scope.ts: the scope statement of
+  src/internal/database/postgres/scope.ts (one set_config statement per
+  transaction) and its refusal of the role "none". Changed: the role comes
+  from the key's kind, never the token; the raw token and the request headers
+  are not set; the server's own login takes the place of service_role.
+- application/media-types.ts: parseMediaType and the type/* match of
+  src/storage/validators/mime-type.ts. Changed: groups are checked against a
+  catalogue of known types (the mime library) before a bucket keeps them.
+- application/object-uploads.ts: the order of src/storage/uploader.ts (a fresh
+  byte key per write, the row written as the caller under row level security)
+  and the permission probe of src/storage/database/pg.ts (testPermission).
+  Changed: the probe runs before any byte moves, byte keys hold no bucket or
+  file name, and no byte is deleted after the row commits.
+- application/policy-tester.ts: the permission probe of
+  src/storage/database/pg.ts (testPermission), a write run as the caller in a
+  transaction rolled back with a sentinel. Changed: it judges a chosen user or
+  a key alone for one operation, a made-up row stands in for an absent file,
+  and it answers allowed or not.
+- adapters/jose-signed-url-tokens.ts, application/signed-urls.ts and
+  application/signed-url-uses.ts: the signed-URL claim shapes (scope, url,
+  owner, upsert) of src/internal/auth/jwt.ts and the signing and checking
+  order of src/storage/object.ts (signObjectUrl, signObjectUrls,
+  signUploadObjectUrl, verifyObjectSignature) and
+  src/http/routes/object/uploadSignedObject.ts. Changed: an HMAC key named by
+  kid, kept in the database and rotatable; the token also binds the bucket by
+  id, a download's file by row id, an upload's media type and size; an upload
+  is written as the user it was signed for; no scope-less legacy token is
+  accepted.
+- application/multipart-sessions.ts and application/multipart-completion.ts:
+  the permission probe before a multipart upload is made and again at its
+  completion, as src/storage/protocols/s3/s3-handler.ts does. Changed: a REST
+  session in place of the S3 protocol, parts sent on presigned byte-store URLs
+  sized per part, and the session bound to its caller.
+- application/resumable-lifecycle.ts and http/resumable-server.ts: the TUS
+  hooks of src/http/routes/tus/lifecycle.ts and index.ts. Changed: the
+  upload's URL carries one uuid of its byte key; the upload is bound to its
+  key, key kind and user in a row of its own; a finished upload is judged
+  again against the limits; refusals are problem documents.
+- adapters/postgres-resumable-locker.ts: the lock of
+  src/storage/protocols/tus/postgres-locker.ts (PgLocker). Changed: a
+  session-level advisory lock on a connection of a small pool of its own, a
+  lock name in its own namespace, no cross-replica release notice, the wait a
+  setting.
+- bytes/s3-tus-store.ts: the write override and concatStreams of
+  src/storage/protocols/tus/s3-store.ts. Changed: a request that fails before
+  any part lands puts the tail part back, so the offset already answered
+  stays; the chunk splitter, part semaphore and content-encoding overrides are
+  not taken.
+- server/sql/0001-baseline.sql, from migrations/tenant: the buckets and
+  objects tables, the name prefix index and row level security
+  (0002-storage-schema, 0007-add-rls-to-buckets), the updated_at trigger
+  (0011-add-trigger-to-auto-update-updated_at-column), bucket limits,
+  owner_id and user_metadata (0013-add-bucket-custom-limits,
+  0014-use-bytes-for-max-size, 0018-add_owner_id_column_deprecate_owner,
+  0025-custom-metadata), storage.operation (0024-operation-function), the
+  delete guard (0055-prevent-direct-deletes), storage.allow_only_operation and
+  storage.allow_any_operation (0058-operation-ergonomics), and
+  storage.foldername, storage.filename and storage.extension
+  (0060-optimize-existing-functions-again, 0061-mark-filename-immutable).
+  Changed: uuidv7() ids, an access level in place of the public flag, CORS
+  origins, byte keys, size, media type, sha256, etag and a row version on
+  objects, upload_sessions in place of s3_multipart_uploads, and every
+  function with an empty search path. The other tables and the caller_*
+  functions are not from supabase/storage.
+- client/src/protocol/storage-api.ts: the operation names of
+  src/http/routes/operations.ts.
+
+@tus/server, @tus/s3-store and @tus/utils
+(https://github.com/tus/tus-node-server, commit 82f02f6f) are used as
+libraries under the MIT licence. @tus/utils ships no LICENSE file of its own;
+the repository's licence, which covers it, is in
+licenses/tus-node-server.LICENSE.

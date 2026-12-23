@@ -1,0 +1,5 @@
+# Added to the quickstart's compose file by scripts/test.sh: the test's sweep reaches Postgres itself.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-3958}:5432"
