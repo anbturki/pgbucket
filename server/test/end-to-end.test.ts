@@ -222,6 +222,30 @@ test("a caller without access is refused", async () => {
   expect(await statusOf(other)).toBe(403);
 }, 30_000);
 
+/** Holds a table until a request waits for it inside its transaction, then ends that request's connection. */
+const cutWaiting = (table: string) => `
+  do $$ begin
+    lock table ${table} in access exclusive mode;
+    loop
+      perform pg_terminate_backend(pid) from pg_stat_activity
+        where wait_event_type = 'Lock' and datname = current_database();
+      exit when found;
+      perform pg_sleep(0.05);
+      perform pg_stat_clear_snapshot();
+    end loop;
+  end $$`;
+
+test("a connection lost inside a transaction fails one request, not the server", async () => {
+  const ask = () =>
+    fetch(`${url}/storage/v1/bucket`, { headers: { apikey: secretKey } });
+  const cut = pool.query(cutWaiting("storage.buckets"), []);
+  let answer = await ask();
+  while (answer.ok) answer = await ask();
+  await cut;
+  expect(answer.status).toBe(500);
+  expect((await ask()).status).toBe(200);
+}, 30_000);
+
 test("a sweep frees only the bytes no file names", async () => {
   const files = alice.from("private");
   await files.copy("alice/film.bin", "alice/copy.bin");

@@ -103,8 +103,11 @@ export function createDatabasePool(
     connectionTimeoutMillis: settings.locks.waitMs,
     application_name: LOCK_APPLICATION_NAME,
   });
-  pool.on("error", settings.onError);
-  locks.on("error", settings.onError);
+  for (const each of [pool, locks]) {
+    each.on("error", settings.onError);
+    /** The pool listens only to idle connections, and an error nobody listens to ends the process. */
+    each.on("connect", (client) => client.on("error", settings.onError));
+  }
   return {
     query: (text, values) => pool.query(text, [...values]),
     transaction: (work) => transactionOn(pool, work),
