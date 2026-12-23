@@ -4,7 +4,7 @@ import type { ObjectMetadata } from "./object-metadata";
 import { ownerOf } from "./principal";
 import type { StorageCall } from "./storage-call";
 
-/** One resumable (TUS) upload begun and not yet written into `storage.objects` (storage schema step 7). */
+/** One resumable (TUS) upload begun and not yet written into `storage.objects`. */
 export interface ResumableUpload {
   /** `<installation id>/<uuid>`, the TUS upload's id; never sent to a caller whole. */
   readonly byteKey: string;

@@ -31,7 +31,7 @@ function concatStreams(head: Readable, tail: Readable): Readable {
   return out;
 }
 
-/** `@tus/s3-store`'s `S3Store` with `write` joining a held tail part safely (reproduced: a PATCH whose body fails after a short write never answered). */
+/** `@tus/s3-store`'s `S3Store` with `write` joining a held tail part safely, so a PATCH whose body fails after a short write still gets an answer. */
 type MetadataOf = Awaited<ReturnType<S3Store["getMetadata"]>>;
 type TailPart = NonNullable<
   Awaited<ReturnType<S3Store["downloadIncompletePart"]>>

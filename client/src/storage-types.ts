@@ -103,7 +103,7 @@ interface ObjectAnswer {
   readonly mime_type: string;
   readonly etag: string | null;
   readonly sha256: string | null;
-  /** Absent from a server older than the file's caching and metadata. */
+  /** Absent when the server does not answer caching and metadata. */
   readonly cache_control?: unknown;
   readonly user_metadata?: unknown;
   readonly version: number;

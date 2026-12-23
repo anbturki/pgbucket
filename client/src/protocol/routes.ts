@@ -333,7 +333,7 @@ export type StorageRouteName = keyof typeof STORAGE_ROUTES;
 /** The path of the OpenAPI document of `STORAGE_ROUTES`, under `STORAGE_PATH_PREFIX`. */
 export const STORAGE_OPENAPI_PATH = "/openapi.json";
 
-/** One OpenAPI version across the published API references. */
+/** The OpenAPI version of the document this server serves. */
 export const STORAGE_OPENAPI_VERSION = "3.1.1";
 
 /** Where a resumable upload stands: sending, held by the caller, its file written, given up by the caller, or stopped by a refusal or a failed part (`resume()` picks it up from the parts already held). */
