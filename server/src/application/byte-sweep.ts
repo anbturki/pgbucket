@@ -17,7 +17,10 @@ export interface ByteSweepDeps {
   readonly now: () => Date;
 }
 
+/** What a pass freed, or in a dry run all that is due, which can take more than one pass. */
 export interface SweepResult {
+  /** Unfinished uploads past their life. */
+  readonly uploadsExpired: number;
   readonly bytesDeleted: number;
   readonly uploadsAborted: number;
   readonly leftoversDeleted: number;
@@ -103,16 +106,27 @@ async function deleteLeftovers(deps: ByteSweepDeps): Promise<number> {
   return deleted;
 }
 
-async function dropExpiredRows(deps: ByteSweepDeps): Promise<void> {
-  await deps.pool.transaction(async (tx) => {
+async function dropExpiredRows(deps: ByteSweepDeps): Promise<number> {
+  return deps.pool.transaction(async (tx) => {
     const tables = deps.tables(tx);
-    await sweepStaleSessions(deps, tx);
-    await tables.resumableUploads.deleteStale(
+    const sessions = await sweepStaleSessions(deps, tx);
+    const resumable = await tables.resumableUploads.deleteStale(
       deps.now(),
       BYTE_SWEEP.rowsPerPass,
     );
     await tables.idempotency.deleteExpired(deps.now(), BYTE_SWEEP.rowsPerPass);
+    return sessions + resumable;
   });
+}
+
+async function countExpiredUploads(deps: ByteSweepDeps): Promise<number> {
+  const { resumableUploads, uploadSessions } = deps.tables(deps.pool);
+  const now = deps.now();
+  const counts = await Promise.all([
+    uploadSessions.countStale(now),
+    resumableUploads.countStale(now),
+  ]);
+  return counts[0] + counts[1];
 }
 
 /** One pass, `null` when another server already ran the interval's. */
@@ -122,8 +136,11 @@ export function createByteSweep(deps: ByteSweepDeps) {
     const next = new Date(now.getTime() + deps.intervalMs);
     const isOurs = await deps.tables(deps.pool).sweep.claim(now, next);
     if (!isOurs) return null;
-    await dropExpiredRows(deps);
+    const uploadsExpired = deps.dryRun
+      ? await countExpiredUploads(deps)
+      : await dropExpiredRows(deps);
     return {
+      uploadsExpired,
       bytesDeleted: await sweepBytes(deps),
       uploadsAborted: await abortUploads(deps),
       leftoversDeleted: await deleteLeftovers(deps),

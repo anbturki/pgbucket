@@ -26,6 +26,8 @@ export function refusalOf(error: unknown, taken: ErrorCode): unknown {
 /** `pg` reads `int8` as text; every size here is far below 2^53. */
 export const int8 = z.union([z.string(), z.number()]).transform(Number);
 
+export const countRow = z.object({ count: int8 });
+
 /** Escapes `\`, `%` and `_`, so text matches itself in a `LIKE ... ESCAPE '\'`. */
 export function likeLiteral(text: string): string {
   return text.replace(/[\\%_]/g, (character) => `\\${character}`);

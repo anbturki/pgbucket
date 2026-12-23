@@ -18,15 +18,19 @@ function aborted(deps: SessionSweepDeps, session: UploadSession) {
   );
 }
 
-/** One bounded pass over the sessions past their life: each aborted at the byte store, then its row dropped. */
+/** One bounded pass over the sessions past their life: each aborted at the byte store, then its row dropped. Answers how many went. */
 export async function sweepStaleSessions(
   deps: SessionSweepDeps,
   raw: DatabaseQuery,
-): Promise<void> {
+): Promise<number> {
   const rows = deps.tables(raw).uploadSessions;
   const limit = STORAGE_UPLOAD_SESSION_SWEEP.sessionsPerPass;
   const stale = await rows.takeStale(deps.now(), limit);
+  let dropped = 0;
   for (const session of stale) {
-    if (await aborted(deps, session)) await rows.delete(session.id);
+    if (!(await aborted(deps, session))) continue;
+    await rows.delete(session.id);
+    dropped += 1;
   }
+  return dropped;
 }

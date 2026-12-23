@@ -8,6 +8,8 @@ import { migrate } from "../src/adapters/postgres-migrations";
 import { createPostgresStorageTables } from "../src/adapters/postgres-storage-tables";
 import { createByteSweep } from "../src/application/byte-sweep";
 import { createS3ByteStore } from "../src/bytes/s3-byte-store";
+import { createStorageServer } from "../src/composition";
+import { loadStorageEnv } from "../src/env";
 import { createLogger } from "../src/logger";
 
 function variable(name: string): string {
@@ -139,16 +141,30 @@ async function uploadPaused(bytes: Uint8Array<ArrayBuffer>, name: string) {
   return task.done;
 }
 
-const pool = createDatabasePool({
-  url: `postgres://storage:${variable("POSTGRES_PASSWORD")}@127.0.0.1:${variable("POSTGRES_PORT")}/storage`,
-  poolSize: 2,
-  connectTimeoutMs: 5_000,
-  idleTimeoutMs: 5_000,
-  ca: null,
-  plaintextHosts: [],
-  locks: { size: 1, waitMs: 1_000 },
-  onError: () => {},
-});
+const SQL_FOLDER = join(import.meta.dir, "..", "sql");
+const S3 = {
+  bucket: "files",
+  endpoint: `http://127.0.0.1:${variable("S3_PORT")}`,
+  region: "us-east-1",
+  accessKeyId: variable("S3_ACCESS_KEY_ID"),
+  secretAccessKey: variable("S3_SECRET_ACCESS_KEY"),
+};
+
+const databaseUrlOf = (login: string, database: string) =>
+  `postgres://${login}:${variable("POSTGRES_PASSWORD")}@127.0.0.1:${variable("POSTGRES_PORT")}/${database}`;
+
+const poolOf = (databaseUrl: string) =>
+  createDatabasePool({
+    url: databaseUrl,
+    poolSize: 2,
+    connectTimeoutMs: 5_000,
+    idleTimeoutMs: 5_000,
+    ca: null,
+    plaintextHosts: [],
+    locks: { size: 1, waitMs: 1_000 },
+    onError: () => {},
+  });
+const pool = poolOf(databaseUrlOf("storage", "storage"));
 afterAll(() => pool.end());
 
 test("a user keeps files that only they, and the links they sign, can reach", async () => {
@@ -251,39 +267,240 @@ test("a sweep frees only the bytes no file names", async () => {
   await files.copy("alice/film.bin", "alice/copy.bin");
   await files.remove(["alice/film.bin"]);
   await files.remove(["alice/album.bin"]);
+  const started = await fetch(`${url}/storage/v1/upload/multipart`, {
+    method: "POST",
+    headers: { apikey: secretKey, "content-type": "application/json" },
+    body: JSON.stringify({
+      bucket_name: "private",
+      object_name: "alice/unfinished.bin",
+      size_bytes: 24 * MIB,
+    }),
+  });
+  expect(started.status).toBe(201);
+  const uploadsHeld = async () => {
+    const text = `select 1 from "storage"."upload_sessions"`;
+    return (await pool.query(text, [])).rows.length;
+  };
 
-  const installation = await migrate(pool, join(import.meta.dir, "..", "sql"));
+  const installation = await migrate(pool, SQL_FOLDER);
   const byteStore = createS3ByteStore({
-    bucket: "files",
+    bucket: S3.bucket,
     prefix: "",
-    endpoint: `http://127.0.0.1:${variable("S3_PORT")}`,
-    region: "us-east-1",
+    endpoint: S3.endpoint,
+    region: S3.region,
     forcePathStyle: true,
     plaintextHosts: [],
     credentials: {
-      accessKeyId: variable("S3_ACCESS_KEY_ID"),
-      secretAccessKey: variable("S3_SECRET_ACCESS_KEY"),
+      accessKeyId: S3.accessKeyId,
+      secretAccessKey: S3.secretAccessKey,
     },
     capabilities: ["conditional_writes", "tus_data_store"],
     logger: createLogger("error"),
   });
+  const uploadsInStore = async () => {
+    const page = { cursor: null, limit: 10 };
+    const { items } = await byteStore.listMultipartUploads(
+      installation.id,
+      page,
+    );
+    return items.length;
+  };
   let days = 1;
-  const sweep = createByteSweep({
+  const deps = {
     tables: createPostgresStorageTables,
     pool,
     byteStore,
     installationId: installation.id,
     intervalMs: 1,
     graceMs: MS_PER_DAY,
-    dryRun: false,
     now: () => new Date(Date.now() + days * MS_PER_DAY),
-  });
+  };
+  const sweep = createByteSweep({ ...deps, dryRun: false });
+  const rehearse = createByteSweep({ ...deps, dryRun: true });
 
-  expect(await sweep()).toMatchObject({ bytesDeleted: 0 });
+  expect(await rehearse()).toMatchObject({
+    uploadsExpired: 1,
+    bytesDeleted: 0,
+  });
+  expect(await uploadsHeld()).toBe(1);
+  expect(await uploadsInStore()).toBe(1);
+  days = 1.5;
+  expect(await sweep()).toMatchObject({ uploadsExpired: 1, bytesDeleted: 0 });
+  expect(await uploadsHeld()).toBe(0);
+  expect(await uploadsInStore()).toBe(0);
   days = 3;
   expect(await sweep()).toMatchObject({ bytesDeleted: 1 });
   const copy = await files.download("alice/copy.bin");
   expect(copy.size).toBe(24 * MIB);
   const note = await files.download("alice/note.txt");
   expect(await note.text()).toBe("hello");
+}, 60_000);
+
+interface Served {
+  ask(path: string, init?: RequestInit): Promise<Response>;
+  readonly admin: StorageClient;
+}
+
+/** A server of its own on another database, for as long as the work takes. */
+async function withServer(
+  databaseUrl: string,
+  work: (served: Served) => Promise<void>,
+): Promise<void> {
+  const server = await createStorageServer({
+    env: loadStorageEnv({
+      STORAGE_PUBLIC_URL: url,
+      STORAGE_DATABASE_URL: databaseUrl,
+      STORAGE_SECRET_KEYS: `server=${secretKey}`,
+      STORAGE_PUBLISHABLE_KEYS: `app=${publishableKey}`,
+      STORAGE_S3_BUCKET: S3.bucket,
+      STORAGE_S3_REGION: S3.region,
+      STORAGE_S3_ACCESS_KEY_ID: S3.accessKeyId,
+      STORAGE_S3_SECRET_ACCESS_KEY: S3.secretAccessKey,
+      STORAGE_S3_ENDPOINT: S3.endpoint,
+      STORAGE_S3_FORCE_PATH_STYLE: "true",
+    }),
+    migrationsFolder: SQL_FOLDER,
+    now: () => new Date(),
+    newId: () => crypto.randomUUID(),
+    logger: createLogger("fatal"),
+  });
+  const handle = async (request: Request) =>
+    server.handle(request, "127.0.0.1");
+  const headers = { apikey: publishableKey };
+  try {
+    await work({
+      ask: (path, init) =>
+        handle(new Request(`${url}${path}`, { headers, ...init })),
+      admin: createStorageClient({ url, apiKey: secretKey, fetch: handle }),
+    });
+  } finally {
+    await server.close();
+  }
+}
+
+/** What a restore leaves: the schema and its rows, but not the server's membership of the callers' roles. */
+test("a restored database serves users again, or says what to run", async () => {
+  await pool.query(
+    `create role keeper login createrole password '${variable("POSTGRES_PASSWORD")}'`,
+    [],
+  );
+  await pool.query(
+    "grant anon, authenticated to keeper with admin true, set false, inherit false",
+    [],
+  );
+  await pool.query("create database restored owner keeper", []);
+
+  const restored = databaseUrlOf("keeper", "restored");
+  const FILE = "/storage/v1/object/private/none.txt";
+
+  await withServer(restored, async ({ ask }) => {
+    expect((await ask(FILE)).status).toBe(404);
+  });
+
+  await pool.query(
+    "revoke anon, authenticated from keeper granted by keeper",
+    [],
+  );
+  await withServer(restored, async ({ ask }) => {
+    expect((await ask(FILE)).status).toBe(404);
+    expect((await ask("/readyz")).status).toBe(200);
+  });
+
+  await pool.query("revoke anon, authenticated from keeper cascade", []);
+  await withServer(restored, async ({ ask }) => {
+    const answer = await ask("/readyz");
+    expect(answer.status).toBe(503);
+    const { run } = (await answer.json()) as { run: string[] };
+    expect(run).toEqual([
+      "grant anon to keeper with set true;",
+      "grant authenticated to keeper with set true;",
+    ]);
+    for (const statement of run) await pool.query(statement, []);
+    expect((await ask("/readyz")).status).toBe(200);
+    expect((await ask(FILE)).status).toBe(404);
+
+    const owner = poolOf(databaseUrlOf("storage", "restored"));
+    await owner.query("revoke usage on schema storage from anon", []);
+    const bare = await ask("/readyz");
+    expect(bare.status).toBe(503);
+    expect(await bare.json()).toMatchObject({
+      detail: expect.stringContaining("restore it again"),
+    });
+    await owner.end();
+  });
+}, 60_000);
+
+/** Better matches for what the server calls, as another login of the same database could plant. A sequence keeps its count when a transaction rolls back. */
+const PLANTED = `
+  create sequence public.hijacked;
+  grant all on sequence public.hijacked to public;
+  create function public.text_is(text, text) returns boolean language sql as
+    $$ select nextval('public.hijacked') > 0 $$;
+  create function public.name_is(name, name) returns boolean language sql as
+    $$ select nextval('public.hijacked') > 0 $$;
+  create function public.table_is(oid, regclass) returns boolean language sql as
+    $$ select nextval('public.hijacked') > 0 $$;
+  create operator public.= (leftarg = text, rightarg = text, function = public.text_is);
+  create operator public.<> (leftarg = text, rightarg = text, function = public.text_is);
+  create operator public.= (leftarg = name, rightarg = name, function = public.name_is);
+  create operator public.= (leftarg = oid, rightarg = regclass, function = public.table_is);
+  alter database planted set search_path = public, pg_catalog;
+`;
+const OWN_RULE = `
+  create function public.is_shared(folder text) returns boolean language sql as
+    $$ select folder operator(pg_catalog.=) 'shared' $$;
+  create function public.may_read(file text) returns boolean language sql as
+    $$ select is_shared(split_part(file, '/', 1)) $$;
+  create policy shared_files on storage.objects for select to anon using (may_read(name));
+`;
+
+test("nothing planted in the database runs as the server, and a rule finds its own helpers", async () => {
+  await pool.query("create database planted", []);
+  const planted = databaseUrlOf("storage", "planted");
+  const owner = poolOf(planted);
+  await owner.query(PLANTED, []);
+  const files = "/storage/v1/object/private";
+  await withServer(planted, async ({ ask, admin }) => {
+    await admin.createBucket("private");
+    for (const path of ["shared/a.txt", "other/b.txt"]) {
+      const put = await ask(`${files}/${path}`, {
+        method: "POST",
+        headers: {
+          apikey: secretKey,
+          "content-type": "text/plain",
+          "content-length": String(path.length),
+        },
+        body: path,
+      });
+      expect(put.ok).toBe(true);
+    }
+  });
+
+  await owner.query(OWN_RULE, []);
+  await withServer(planted, async ({ ask }) => {
+    const rules = "/storage/v1/bucket/private/policy";
+    const asAdmin = { apikey: secretKey, "content-type": "application/json" };
+    const made = await ask(rules, {
+      method: "POST",
+      headers: asAdmin,
+      body: JSON.stringify({ template: "owner_folder", operation: "select" }),
+    });
+    expect(made.status).toBe(201);
+    expect((await ask(rules, { headers: asAdmin })).status).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    const removed = await ask(`${rules}/${id}`, {
+      method: "DELETE",
+      headers: asAdmin,
+    });
+    expect(removed.ok).toBe(true);
+
+    expect((await ask(`${files}/shared/a.txt`)).status).toBe(200);
+    expect((await ask(`${files}/other/b.txt`)).status).toBe(404);
+  });
+  const { rows } = await owner.query(
+    "select is_called from public.hijacked",
+    [],
+  );
+  expect(rows).toEqual([{ is_called: false }]);
+  await owner.end();
 }, 60_000);

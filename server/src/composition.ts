@@ -3,12 +3,14 @@ import { createConfiguredApiKeys } from "./adapters/configured-api-keys";
 import { createJoseSignedUrlTokens } from "./adapters/jose-signed-url-tokens";
 import { createJoseUserTokens } from "./adapters/jose-user-tokens";
 import { createMimeMediaTypeCatalogue } from "./adapters/mime-media-type-catalogue";
+import { createPostgresCallerRoles } from "./adapters/postgres-caller-roles";
 import { createDatabasePool } from "./adapters/postgres-database-pool";
 import { type Installation, migrate } from "./adapters/postgres-migrations";
 import { createPostgresStorageTables } from "./adapters/postgres-storage-tables";
 import { createBucketUseCases } from "./application/bucket-use-cases";
 import { createByteStoreReadiness } from "./application/byte-store-readiness";
 import { createByteSweep } from "./application/byte-sweep";
+import type { CallerRoles } from "./application/caller-roles";
 import type { DatabasePool } from "./application/database-pool";
 import { createKeyedAnswers } from "./application/keyed-answers";
 import type { MediaTypeCatalogue } from "./application/media-types";
@@ -37,7 +39,11 @@ import { createObjectRoutes } from "./http/object-routes";
 import { createPolicyRoutes } from "./http/policy-routes";
 import { createSignedUrlRoutes } from "./http/signed-url-routes";
 import { createStorageCors } from "./http/storage-cors";
-import { createStorageHandler } from "./http/storage-handler";
+import {
+  createStorageHandler,
+  RESTORE_AGAIN,
+  type Readiness,
+} from "./http/storage-handler";
 import { createStoragePrincipals } from "./http/storage-principals";
 import type { Logger } from "./logger";
 import { resumableRoutesOf } from "./resumable-composition";
@@ -90,8 +96,11 @@ function userTokensOf({ env }: StorageServerDeps): UserTokens | null {
   });
 }
 
-function readinessOf(parts: ServerParts): () => Promise<boolean> {
-  const { byteStore, pool, now, logger } = parts;
+function readinessOf(
+  parts: ServerParts,
+  callerRoles: CallerRoles,
+): () => Promise<Readiness> {
+  const { byteStore, now, logger } = parts;
   const isByteStoreReady = createByteStoreReadiness({
     byteStore,
     lifeMs: READINESS_CACHE_SECONDS * MS_PER_SECOND,
@@ -99,15 +108,30 @@ function readinessOf(parts: ServerParts): () => Promise<boolean> {
     onNotPassing: ({ status, output }) =>
       logger.warn({ status, output }, "the byte store did not pass its check"),
   });
-  const isDatabaseReady = () =>
-    pool.query("select 1", []).then(
-      () => true,
-      () => false,
-    );
   return async () => {
-    const checks = await Promise.all([isDatabaseReady(), isByteStoreReady()]);
-    return checks.every(Boolean);
+    const [fault, isStoreReady] = await Promise.all([
+      callerRoles.check().catch(() => null),
+      isByteStoreReady(),
+    ]);
+    if (fault === null) return { ready: false, run: [], restoreAgain: false };
+    const { run, restoreAgain } = fault;
+    return { ready: isStoreReady && !run.length && !restoreAgain, ...fault };
   };
+}
+
+async function repairCallerRoles(
+  callerRoles: CallerRoles,
+  logger: Logger,
+): Promise<void> {
+  await callerRoles.repair();
+  const { run, restoreAgain } = await callerRoles.check();
+  if (run.length) {
+    logger.error(
+      { run },
+      "users' calls fail until an administrator runs these statements on the database",
+    );
+  }
+  if (restoreAgain) logger.error(RESTORE_AGAIN);
 }
 
 /** A type the catalogue does not hold could never be uploaded, so it is a mistake in the settings. */
@@ -223,6 +247,8 @@ export async function createStorageServer(deps: StorageServerDeps) {
   const { env, now, newId, logger } = deps;
   const pool = poolOf(deps);
   const installation = await migrate(pool, deps.migrationsFolder);
+  const callerRoles = createPostgresCallerRoles(pool);
+  await repairCallerRoles(callerRoles, logger);
   const byteStore = createS3ByteStore({ ...env.s3, logger });
   const parts: ServerParts = { ...deps, pool, installation, byteStore };
   const routes = routesOf(parts);
@@ -240,7 +266,7 @@ export async function createStorageServer(deps: StorageServerDeps) {
     }),
     routes,
     cors: createStorageCors({ pool, routes, tables }),
-    isReady: readinessOf(parts),
+    readiness: readinessOf(parts, callerRoles),
     now,
     newId,
     logger,

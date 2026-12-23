@@ -32,8 +32,9 @@ export interface ResumableUploadRows {
   /** The upload, its row locked for this transaction when `lock`; `null` when there is none. */
   find(byteKey: string, lock: boolean): Promise<ResumableUpload | null>;
   delete(byteKey: string): Promise<void>;
-  /** Drops at most `limit` rows past their life at `now`. */
-  deleteStale(now: Date, limit: number): Promise<void>;
+  /** Drops at most `limit` rows past their life at `now`, and answers how many. */
+  deleteStale(now: Date, limit: number): Promise<number>;
+  countStale(now: Date): Promise<number>;
   /** Drops every row of the bucket past its life at `now`. */
   deleteStaleOfBucket(bucketId: string, now: Date): Promise<void>;
 }

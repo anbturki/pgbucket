@@ -18,6 +18,17 @@ import type { StorageCors } from "./storage-cors";
 import { storageOpenApiDocumentOf } from "./storage-openapi";
 import type { StoragePrincipals } from "./storage-principals";
 
+export interface Readiness {
+  readonly ready: boolean;
+  /** The statements an administrator has to run on the database first. */
+  readonly run: readonly string[];
+  /** After those statements, the backup has to be restored once more. */
+  readonly restoreAgain: boolean;
+}
+
+export const RESTORE_AGAIN =
+  "The roles users' calls run as have no grants in this database. If it was just restored without the roles, the access rules are lost too: restore it again, into an empty database, with the roles in place. If not, run: grant usage on schema storage to anon, authenticated;";
+
 export interface StorageHandlerDeps {
   readonly pool: DatabasePool;
   readonly settings: StorageSettings;
@@ -28,7 +39,7 @@ export interface StorageHandlerDeps {
   readonly principals: StoragePrincipals;
   readonly routes: readonly StorageRoute[];
   readonly cors: StorageCors;
-  readonly isReady: () => Promise<boolean>;
+  readonly readiness: () => Promise<Readiness>;
   readonly now: () => Date;
   readonly newId: () => string;
   readonly logger: Logger;
@@ -62,8 +73,14 @@ function pathUnderPrefix(pathname: string): string | null {
 }
 
 async function readinessOf(deps: StorageHandlerDeps): Promise<Response> {
-  if (await deps.isReady()) return Response.json({ status: "ok" });
-  return Response.json({ status: "unavailable" }, { status: NOT_READY_STATUS });
+  const { ready, run, restoreAgain } = await deps.readiness();
+  if (ready) return Response.json({ status: "ok" });
+  const body = {
+    status: "unavailable",
+    run: run.length ? run : undefined,
+    detail: restoreAgain ? RESTORE_AGAIN : undefined,
+  };
+  return Response.json(body, { status: NOT_READY_STATUS });
 }
 
 interface MatchedRoute {

@@ -122,8 +122,8 @@ A new bucket has no rules, so only a secret key reaches it. A rule comes from a 
 - Use a database of its own. Migrations run at start, and the server creates the roles `anon` and `authenticated` if the cluster has none.
 - `uploadResumable` sends parts from the browser to the bucket, so the bucket's own CORS settings must allow `PUT` from your site. TUS uploads go through the server and need none.
 - Browsers may call the server only from the origins a bucket lists in `cors_origins`.
-- `/healthz` answers when the process is up, `/readyz` when Postgres and the bucket answer.
-- Back up Postgres and the bucket. Each is useless without the other.
+- `/healthz` answers when the process is up, `/readyz` when Postgres and the bucket answer and users' calls can run.
+- Back up Postgres and the bucket. Each is useless without the other. [Restoring](docs/configuration.md#restoring-a-backup) needs two roles made first.
 
 ## When to use something else
 

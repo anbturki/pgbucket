@@ -1,7 +1,7 @@
 {
   "name": "pgbucket",
   "type": "module",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "license": "Apache-2.0",
   "description": "TypeScript client for pgbucket, a file storage server for Postgres and any S3-compatible bucket",
   "exports": {

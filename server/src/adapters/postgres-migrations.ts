@@ -7,6 +7,8 @@ import { onlyRow } from "./postgres-rows";
 /** Held to the end of the migration's transaction, so servers starting together apply each step once. */
 const LOCK = `select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('storage.migrate', 0))`;
 
+const PIN_SEARCH_PATH = "set local search_path to pg_catalog, pg_temp";
+
 const LEDGER = `"storage"."schema_migrations"`;
 const SQL_FILE = /^\d{4}-[a-z0-9-]+\.sql$/;
 
@@ -46,6 +48,7 @@ export function migrate(
   folder: string,
 ): Promise<Installation> {
   return pool.transaction(async (tx) => {
+    await tx.query(PIN_SEARCH_PATH, []);
     await tx.query(LOCK, []);
     await tx.query(`create schema if not exists "storage"`, []);
     await tx.query(

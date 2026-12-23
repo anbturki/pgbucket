@@ -6,7 +6,7 @@ import type {
 } from "../application/upload-sessions";
 import { STORAGE_PRINCIPAL_KINDS } from "../constants";
 import { userMetadataColumn } from "./postgres-object-row";
-import { int8, onlyRow } from "./postgres-rows";
+import { countRow, int8, onlyRow } from "./postgres-rows";
 
 const SESSIONS = `"storage"."upload_sessions"`;
 
@@ -105,6 +105,12 @@ export function createPostgresUploadSessions(
         order by s."expires_at" limit $2 for update of s skip locked`;
       const { rows } = await tx.query(text, [now, limit]);
       return rows.map((row) => sessionRow.parse(row));
+    },
+
+    async countStale(now) {
+      const text = `select pg_catalog.count(*) as "count" from ${SESSIONS} where "expires_at" <= $1`;
+      const { rows } = await tx.query(text, [now]);
+      return countRow.parse(onlyRow(rows)).count;
     },
 
     async deleteStaleOfBucket(bucketId, now) {

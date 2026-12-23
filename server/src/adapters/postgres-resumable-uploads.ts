@@ -6,7 +6,7 @@ import type {
 } from "../application/resumable-rows";
 import { STORAGE_PRINCIPAL_KINDS } from "../constants";
 import { userMetadataColumn } from "./postgres-object-row";
-import { int8 } from "./postgres-rows";
+import { countRow, int8, onlyRow } from "./postgres-rows";
 
 const UPLOADS = `"storage"."resumable_uploads"`;
 
@@ -91,8 +91,15 @@ export function createPostgresResumableUploads(
     async deleteStale(now, limit) {
       const text = `delete from ${UPLOADS} where "id" in (
           select "id" from ${UPLOADS} where "expires_at" <= $1
-          order by "expires_at" limit $2 for update skip locked)`;
-      await tx.query(text, [now, limit]);
+          order by "expires_at" limit $2 for update skip locked)
+        returning "id"`;
+      return (await tx.query(text, [now, limit])).rows.length;
+    },
+
+    async countStale(now) {
+      const text = `select pg_catalog.count(*) as "count" from ${UPLOADS} where "expires_at" <= $1`;
+      const { rows } = await tx.query(text, [now]);
+      return countRow.parse(onlyRow(rows)).count;
     },
 
     async deleteStaleOfBucket(bucketId, now) {

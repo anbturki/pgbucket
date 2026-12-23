@@ -23,6 +23,8 @@ export interface DatabasePoolSettings {
 const APPLICATION_NAME = "storage";
 const LOCK_APPLICATION_NAME = "storage-locks";
 const DEFAULT_PORT = 5432;
+/** Whatever path the database or the login sets, nothing in `public` stands in for a built-in; `public` stays on it for the helpers an access rule calls by a bare name. */
+const PIN_SEARCH_PATH = "set search_path to pg_catalog, public, pg_temp";
 const POSTGRES_PROTOCOLS: readonly string[] = ["postgres:", "postgresql:"];
 
 /** One transaction on one connection; a connection whose rollback failed is dropped, never handed to the next caller mid-transaction. */
@@ -83,6 +85,9 @@ function loginOf(settings: DatabasePoolSettings): PoolConfig {
     password: decodeURIComponent(url.password),
     ssl: tlsOf(url.hostname, settings),
     idleTimeoutMillis: settings.idleTimeoutMs,
+    onConnect: async (client) => {
+      await client.query(PIN_SEARCH_PATH);
+    },
   };
 }
 

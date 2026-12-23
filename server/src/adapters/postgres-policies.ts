@@ -27,8 +27,11 @@ import { int8, likeLiteral, onlyRow } from "./postgres-rows";
 const COMPILE_SETTINGS = `select pg_catalog.set_config('search_path', '', true),
   pg_catalog.set_config('standard_conforming_strings', 'on', true)`;
 
+/** As an `oid`: `pg_catalog` has no `oid = regclass`, so one planted in `public` would match better. */
+const FILES_TABLE = "'storage.objects'::pg_catalog.regclass::pg_catalog.oid";
+
 const POLICY_OID = `select p.oid from pg_catalog.pg_policy p
-  where p.polname = $1 and p.polrelid = 'storage.objects'::pg_catalog.regclass`;
+  where p.polname = $1 and p.polrelid = ${FILES_TABLE}`;
 
 /**
  * What the server recorded the compiled rule as depending on (PostgreSQL 18
@@ -52,14 +55,14 @@ const LIST = `select p.polname as "name", p.polcmd as "command",
       where r.oid operator(pg_catalog.=) any (p.polroles) order by 1) as "roles",
     pg_catalog.obj_description(p.oid, 'pg_policy') as "note"
   from pg_catalog.pg_policy p
-  where p.polrelid = 'storage.objects'::pg_catalog.regclass
+  where p.polrelid = ${FILES_TABLE}
     and p.polname like $1 escape '\\'
     and ($2::pg_catalog.text is null or p.polname < $2::pg_catalog.text)
   order by p.polname desc
   limit $3`;
 
 const NAMES = `select p.polname as "name" from pg_catalog.pg_policy p
-  where p.polrelid = 'storage.objects'::pg_catalog.regclass and p.polname like $1 escape '\\'`;
+  where p.polrelid = ${FILES_TABLE} and p.polname like $1 escape '\\'`;
 
 /** SQLSTATE classes the server answers a condition it will not take with: 22 data exception (a literal that is no value of its type), 42 syntax error or access rule violation (PostgreSQL 18 docs, Appendix A). */
 const REFUSED_CLASSES = ["22", "42"] as const;

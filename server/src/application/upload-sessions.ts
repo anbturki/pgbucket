@@ -46,6 +46,7 @@ export interface UploadSessionRows {
   delete(id: string): Promise<void>;
   /** At most `limit` rows past their life at `now`, locked, skipping rows another transaction holds. */
   takeStale(now: Date, limit: number): Promise<readonly UploadSession[]>;
+  countStale(now: Date): Promise<number>;
   /** Drops every row of the bucket past its life at `now`; the byte sweep aborts the uploads behind them once no row names them. */
   deleteStaleOfBucket(bucketId: string, now: Date): Promise<void>;
 }
